@@ -1,0 +1,5 @@
+BasedOnStyle: LLVM
+Standard: c++20
+AllowShortFunctionsOnASingleLine: InlineOnly
+BreakAfterOpenBracketFunction: true
+ColumnLimit: 100

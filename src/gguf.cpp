@@ -31,3 +31,38 @@ GgufHeader GgufReader::parse_header() {
   offset_ = cursor;
   return header;
 }
+
+GgufMetadataKV GgufReader::parse_metadata_kv() {
+  std::size_t cursor = offset_;
+
+  GgufMetadataKV kv{};
+  kv.key = read_string(cursor);
+
+  const auto value_type = read<GgufMetadataType>(cursor);
+
+  switch (value_type) {
+  case GgufMetadataType::UInt32:
+    kv.value = read<uint32_t>(cursor);
+    break;
+  case GgufMetadataType::Int32:
+    kv.value = read<int32_t>(cursor);
+    break;
+  case GgufMetadataType::Float32:
+    kv.value = read<float>(cursor);
+    break;
+  case GgufMetadataType::Bool:
+    kv.value = read_bool(cursor);
+    break;
+  case GgufMetadataType::String:
+    kv.value = read_string(cursor);
+    break;
+  case GgufMetadataType::Array:
+    kv.value = read_array(cursor);
+    break;
+  default:
+    throw std::runtime_error("Unsupported GGUF metadata type");
+  }
+
+  offset_ = cursor;
+  return kv;
+}

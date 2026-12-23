@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstring>
 #include <exception>
+#include <initializer_list>
 #include <iostream>
 #include <span>
 #include <stdexcept>
@@ -64,13 +65,13 @@ void test_invalid_fields() {
 }
 
 // Encode little-endian wire values independently of the reader's enum and native layout.
-struct MetadataFile {
+struct GgufFixture {
   std::vector<unsigned char> bytes{'G', 'G', 'U', 'F'};
 
-  explicit MetadataFile(uint64_t count = 1) {
+  explicit GgufFixture(uint64_t metadata_count = 1, uint64_t tensor_count = 0) {
     u32(3);
-    u64(0); // No tensors
-    u64(count);
+    u64(tensor_count);
+    u64(metadata_count);
   }
 
   void u32(uint32_t value) {
@@ -99,6 +100,18 @@ struct MetadataFile {
     u64(count);
   }
 
+  void tensor(
+      std::string_view name, std::initializer_list<uint64_t> dimensions, uint32_t type,
+      uint64_t offset) {
+    string(name);
+    u32(static_cast<uint32_t>(dimensions.size()));
+    for (auto extent : dimensions) {
+      u64(extent);
+    }
+    u32(type);
+    u64(offset);
+  }
+
   std::span<const std::byte> as_bytes() const { return std::as_bytes(std::span{bytes}); }
 };
 
@@ -111,7 +124,7 @@ template <typename T> void expect_pair(GgufReader &reader, std::string_view key,
 }
 
 void test_consecutive_metadata() {
-  MetadataFile file{7};
+  GgufFixture file{7};
   file.key("general.architecture", 8);
   file.string("qwen3");
   file.key("test.unsigned", 4);
@@ -156,7 +169,7 @@ void expect_invalid_metadata(std::span<const std::byte> bytes, const char *failu
 }
 
 void check_array(uint32_t tag, GgufMetadataType type, uint64_t count, auto write_elements) {
-  MetadataFile file{2};
+  GgufFixture file{2};
   file.key("test.items", 9);
   file.array(tag, count);
   const auto start = file.bytes.size();
@@ -182,23 +195,23 @@ void check_array(uint32_t tag, GgufMetadataType type, uint64_t count, auto write
 }
 
 void test_array_views() {
-  const auto numbers = [](MetadataFile &file) {
+  const auto numbers = [](GgufFixture &file) {
     file.u32(1);
     file.u32(2);
   };
   check_array(4, GgufMetadataType::UInt32, 2, numbers);
   check_array(5, GgufMetadataType::Int32, 2, numbers);
   check_array(6, GgufMetadataType::Float32, 2, numbers);
-  check_array(7, GgufMetadataType::Bool, 3, [](MetadataFile &file) {
+  check_array(7, GgufMetadataType::Bool, 3, [](GgufFixture &file) {
     // Array parsing checks bounds only. Leave the invalid byte for typed access.
     file.bytes.insert(file.bytes.end(), {0, 1, 2});
   });
-  check_array(8, GgufMetadataType::String, 0, [](MetadataFile &) {});
-  check_array(8, GgufMetadataType::String, 2, [](MetadataFile &file) {
+  check_array(8, GgufMetadataType::String, 0, [](GgufFixture &) {});
+  check_array(8, GgufMetadataType::String, 2, [](GgufFixture &file) {
     file.string("");
     file.string(std::string_view{"a\0b", 3});
   });
-  check_array(9, GgufMetadataType::Array, 2, [](MetadataFile &file) {
+  check_array(9, GgufMetadataType::Array, 2, [](GgufFixture &file) {
     file.array(8, 1);
     file.string("nested");
     file.array(5, 1);
@@ -208,7 +221,7 @@ void test_array_views() {
 
 void test_array_depth() {
   const auto nested = [](int depth) {
-    MetadataFile file;
+    GgufFixture file;
     file.key("test.nested", 9);
     for (int i = 1; i < depth; ++i) {
       file.array(9, 1);
@@ -226,29 +239,29 @@ void test_array_depth() {
 }
 
 void test_invalid_metadata() {
-  MetadataFile unknown;
+  GgufFixture unknown;
   unknown.key("test.unknown", 99);
   unknown.u64(0);
   expect_invalid_metadata(unknown.as_bytes(), "Accepted unsupported metadata type");
 
-  MetadataFile unknown_array;
+  GgufFixture unknown_array;
   unknown_array.key("test.unknown", 9);
   unknown_array.array(99, 0);
   expect_invalid_metadata(unknown_array.as_bytes(), "Accepted unsupported array element type");
 
-  MetadataFile large_string;
+  GgufFixture large_string;
   large_string.key("test.string", 8);
   large_string.u64(UINT64_MAX);
   expect_invalid_metadata(large_string.as_bytes(), "Accepted overflowing string length");
 
-  MetadataFile large_array;
+  GgufFixture large_array;
   large_array.key("test.array", 9);
   large_array.array(4, uint64_t{1} << 62); // Multiplying by four would wrap to zero.
   expect_invalid_metadata(large_array.as_bytes(), "Accepted overflowing array size");
 }
 
 void test_metadata_rollback() {
-  MetadataFile file{2};
+  GgufFixture file{2};
   file.key("test.first", 4);
   file.u32(17);
   file.key("test.flag", 7);
@@ -267,6 +280,264 @@ void test_metadata_rollback() {
   }
   throw std::runtime_error("Accepted invalid scalar boolean");
 }
+
+void test_consecutive_tensors() {
+  GgufFixture file{1, 2};
+  file.key("general.architecture", 8);
+  file.string("qwen3");
+  const auto start = file.bytes.size();
+  file.tensor("output_norm.weight", {1024}, 0, 0);
+  const auto second = file.bytes.size();
+  file.tensor("token_embd.weight", {1024, 151936}, 8, 4096);
+
+  GgufReader reader{file.as_bytes()};
+  reader.parse_header();
+  reader.parse_metadata_kv();
+  const auto norm = reader.parse_tensor_info();
+  const auto *base = reinterpret_cast<const char *>(file.bytes.data());
+  if (norm.name != "output_norm.weight" || norm.name.data() != base + start + 8 || norm.rank != 1 ||
+      norm.dimensions != std::array<uint64_t, 4>{1024, 1, 1, 1} ||
+      norm.type != GgufTensorType::F32 || norm.offset != 0 || reader.position() != second) {
+    throw std::runtime_error("Incorrect F32 descriptor after metadata");
+  }
+  const auto embedding = reader.parse_tensor_info();
+  if (embedding.name != "token_embd.weight" || embedding.rank != 2 ||
+      embedding.dimensions != std::array<uint64_t, 4>{1024, 151936, 1, 1} ||
+      embedding.type != GgufTensorType::Q8_0 || embedding.offset != 4096 ||
+      reader.position() != file.bytes.size()) {
+    throw std::runtime_error("Incorrect Q8_0 descriptor after F32 descriptor");
+  }
+}
+
+void expect_invalid_tensor(std::span<const std::byte> bytes) {
+  GgufReader reader{bytes};
+  reader.parse_header();
+  const auto start = reader.position();
+  try {
+    reader.parse_tensor_info();
+  } catch (const std::runtime_error &) {
+    if (reader.position() != start) {
+      throw std::runtime_error("Failed tensor read advanced the cursor");
+    }
+    return;
+  }
+  throw std::runtime_error("Accepted an invalid tensor descriptor");
+}
+
+void test_tensor_boundaries() {
+  GgufFixture file{0, 1};
+  const std::string name(64, 'a');
+  constexpr uint64_t large = uint64_t{1} << 32;
+  file.tensor(name, {large, 2, 3, 4}, 8, large + 32);
+  GgufReader reader{file.as_bytes()};
+  reader.parse_header();
+  const auto info = reader.parse_tensor_info();
+  if (info.name != name || info.rank != 4 ||
+      info.dimensions != std::array<uint64_t, 4>{large, 2, 3, 4} || info.offset != large + 32) {
+    throw std::runtime_error("Incorrect tensor descriptor at field limits");
+  }
+  for (auto size = valid_header.size(); size < file.bytes.size(); ++size) {
+    expect_invalid_tensor(file.as_bytes().first(size));
+  }
+}
+
+void test_invalid_tensors() {
+  const auto reject = [](std::string_view name, std::initializer_list<uint64_t> dimensions,
+                         uint32_t type) {
+    GgufFixture file{0, 1};
+    file.tensor(name, dimensions, type, 0);
+    expect_invalid_tensor(file.as_bytes());
+  };
+  reject("", {1}, 0);
+  reject(std::string(65, 'a'), {1}, 0);
+  reject(std::string_view{"a\0b", 3}, {1}, 0);
+  reject("w", {}, 0);
+  reject("w", {1, 2, 3, 4, 5}, 0);
+  reject("w", {1, 0}, 0);
+  reject("w", {UINT64_MAX}, 0);
+  reject("w", {uint64_t{1} << 62, 2}, 0);
+  reject("w", {SIZE_MAX / 4 + 1}, 0); // Element count fits, F32 byte count overflows.
+  reject("w", {32}, 1);               // Unsupported F16
+  reject("w", {16, 2}, 8);            // A whole block in total, but only half a block per row.
+}
+
+void test_tensor_storage_sizes() {
+  const auto check = [](std::initializer_list<uint64_t> shape, uint32_t type,
+                        std::size_t expected) {
+    GgufFixture file{0, 1};
+    file.tensor("w", shape, type, 0);
+    GgufReader reader{file.as_bytes()};
+    reader.parse_header();
+    if (reader.parse_tensor_info().storage_size_bytes() != expected) {
+      throw std::runtime_error("Incorrect GGUF tensor storage size");
+    }
+  };
+  check({1024}, 0, 4096);
+  check({2, 3, 4, 5}, 0, 480);
+  check({SIZE_MAX / 4}, 0, SIZE_MAX - 3);
+  check({32}, 8, 34);
+  check({1024, 2}, 8, 2176);
+  check({32, 2, 3, 4}, 8, 816);
+  check({uint64_t{1} << 62}, 8, (uint64_t{1} << 57) * 34);
+}
+
+void test_tensor_data_offset() {
+  GgufFixture file{0, 1};
+  file.tensor("w", {1}, 0, 0); // Descriptor ends at byte 57.
+  file.bytes.resize(64 + 4);
+  GgufReader reader{file.as_bytes()};
+  reader.parse_header();
+  reader.parse_tensor_info();
+  if (reader.alignment() != 32 || reader.tensor_data_offset() != 64 || reader.position() != 57) {
+    throw std::runtime_error("Incorrect default GGUF tensor alignment");
+  }
+
+  GgufFixture aligned{0, 1};
+  aligned.tensor("weight_0", {1}, 0, 0);
+  aligned.bytes.resize(64 + 4);
+  GgufReader exact{aligned.as_bytes()};
+  exact.parse_header();
+  exact.parse_tensor_info();
+  if (exact.tensor_data_offset() != 64) {
+    throw std::runtime_error("Added padding to an aligned descriptor table");
+  }
+
+  GgufFixture custom{1, 1};
+  custom.key("general.alignment", 4);
+  custom.u32(64);
+  custom.tensor("w", {1}, 0, 64);
+  custom.bytes.resize(128 + 64 + 4);
+  GgufReader overridden{custom.as_bytes()};
+  overridden.parse_header();
+  overridden.parse_metadata_kv();
+  overridden.parse_tensor_info();
+  if (overridden.alignment() != 64 || overridden.tensor_data_offset() != 128) {
+    throw std::runtime_error("Ignored explicit GGUF tensor alignment");
+  }
+
+  GgufFixture empty{0, 0};
+  GgufReader metadata_only{empty.as_bytes()};
+  metadata_only.parse_header();
+  if (metadata_only.tensor_data_offset() != empty.bytes.size()) {
+    throw std::runtime_error("Expected padding without tensors");
+  }
+}
+
+void test_invalid_tensor_offsets() {
+  for (const uint64_t offset : {uint64_t{1}, UINT64_MAX - 31}) {
+    GgufFixture file{0, 1};
+    file.tensor("w", {32}, 8, offset); // The largest aligned offset plus 34 bytes wraps.
+    expect_invalid_tensor(file.as_bytes());
+  }
+
+  GgufFixture file{1, 1};
+  file.key("general.alignment", 4);
+  file.u32(64);
+  file.tensor("w", {1}, 0, 32);
+  GgufReader reader{file.as_bytes()};
+  reader.parse_header();
+  reader.parse_metadata_kv();
+  try {
+    reader.parse_tensor_info();
+  } catch (const std::runtime_error &) {
+    // Retry the same descriptor with an aligned offset.
+    file.bytes[file.bytes.size() - 8] = 64;
+    reader.parse_tensor_info();
+    return;
+  }
+  throw std::runtime_error("Ignored explicit alignment for a tensor offset");
+}
+
+void expect_invalid_data_section(GgufReader &reader) {
+  const auto end = reader.position();
+  try {
+    reader.tensor_data_offset();
+  } catch (const std::runtime_error &) {
+    if (reader.position() != end) {
+      throw std::runtime_error("Failed data section validation advanced the cursor");
+    }
+    return;
+  }
+  throw std::runtime_error("Accepted an invalid GGUF data section");
+}
+
+void test_tensor_payload_bounds() {
+  GgufFixture file{0, 1};
+  file.tensor("w", {1}, 0, 0);
+  file.bytes.resize(64 + 4);
+  // Truncate within the alignment padding or the F32 payload.
+  for (std::size_t size = 57; size < file.bytes.size(); ++size) {
+    GgufReader reader{file.as_bytes().first(size)};
+    reader.parse_header();
+    reader.parse_tensor_info();
+    expect_invalid_data_section(reader);
+  }
+
+  for (const uint64_t offset : {uint64_t{32}, uint64_t{64}, UINT64_MAX - 31}) {
+    GgufFixture outside{0, 1};
+    outside.tensor("w", {1}, 0, offset);
+    outside.bytes.resize(64 + 32);
+    GgufReader reader{outside.as_bytes()};
+    reader.parse_header();
+    reader.parse_tensor_info();
+    expect_invalid_data_section(reader);
+  }
+
+  // The first descriptor reaches furthest. Its last Q8_0 block needs exactly 34 bytes.
+  GgufFixture pair{0, 2};
+  pair.tensor("q", {32}, 8, 32);
+  pair.tensor("f", {1}, 0, 0);
+  pair.bytes.resize(96 + 32 + 34);
+  GgufReader reader{pair.as_bytes()};
+  reader.parse_header();
+  reader.parse_tensor_info();
+  try {
+    reader.tensor_data_offset();
+    throw std::runtime_error("Validated payloads before reading the entire descriptor table");
+  } catch (const std::logic_error &) {
+  }
+  reader.parse_tensor_info();
+  if (reader.tensor_data_offset() != 96) {
+    throw std::runtime_error("Incorrect GGUF data start for two tensors");
+  }
+
+  GgufReader truncated{pair.as_bytes().first(pair.bytes.size() - 1)};
+  truncated.parse_header();
+  truncated.parse_tensor_info();
+  truncated.parse_tensor_info();
+  expect_invalid_data_section(truncated);
+}
+
+void test_invalid_alignment() {
+  const auto reject = [](uint32_t tag, uint32_t value) {
+    GgufFixture file;
+    file.key("general.alignment", tag);
+    file.u32(value);
+    expect_invalid_metadata(file.as_bytes(), "Accepted invalid GGUF alignment");
+  };
+  reject(5, 32); // Signed integer
+  reject(4, 0);
+  reject(4, 48);
+
+  GgufFixture file{2};
+  file.key("general.alignment", 4);
+  file.u32(64);
+  file.key("general.alignment", 4);
+  file.u32(32);
+  GgufReader reader{file.as_bytes()};
+  reader.parse_header();
+  reader.parse_metadata_kv();
+  const auto start = reader.position();
+  try {
+    reader.parse_metadata_kv();
+  } catch (const std::runtime_error &) {
+    if (reader.position() != start || reader.alignment() != 64) {
+      throw std::runtime_error("Duplicate alignment changed the reader state");
+    }
+    return;
+  }
+  throw std::runtime_error("Accepted duplicate GGUF alignment");
+}
 } // namespace
 
 int main() {
@@ -279,6 +550,14 @@ int main() {
     test_array_depth();
     test_invalid_metadata();
     test_metadata_rollback();
+    test_consecutive_tensors();
+    test_tensor_boundaries();
+    test_invalid_tensors();
+    test_tensor_storage_sizes();
+    test_tensor_data_offset();
+    test_invalid_tensor_offsets();
+    test_tensor_payload_bounds();
+    test_invalid_alignment();
   } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;

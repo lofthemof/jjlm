@@ -1,8 +1,10 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -39,10 +41,28 @@ struct GgufMetadataKV {
   GgufMetadataValue value;
 };
 
+enum class GgufTensorType : uint32_t {
+  F32 = 0,
+  Q8_0 = 8,
+};
+
+struct GgufTensorInfo {
+  std::string_view name;
+  uint32_t rank;
+  std::array<uint64_t, 4> dimensions{1, 1, 1, 1};
+  GgufTensorType type;
+  uint64_t offset;
+
+  std::size_t storage_size_bytes() const;
+};
+
 class GgufReader {
 private:
   std::span<const std::byte> bytes_;
   std::size_t offset_ = 0;
+  std::optional<uint32_t> alignment_;
+  uint64_t remaining_tensors_ = 0;
+  uint64_t required_data_bytes_ = 0;
 
   template <typename T> T read(std::size_t &cursor) const {
     static_assert(std::is_trivially_copyable_v<T>);
@@ -133,7 +153,14 @@ private:
 public:
   explicit GgufReader(std::span<const std::byte> bytes) : bytes_(bytes) {}
 
+  std::size_t position() const noexcept { return offset_; }
+  std::size_t alignment() const noexcept { return alignment_.value_or(32); }
+
   GgufHeader parse_header();
 
   GgufMetadataKV parse_metadata_kv();
+
+  GgufTensorInfo parse_tensor_info();
+
+  std::size_t tensor_data_offset() const;
 };

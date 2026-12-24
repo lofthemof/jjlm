@@ -1,5 +1,7 @@
 #include "tensor_view.hpp"
 
+#include <cstddef>
+#include <span>
 #include <stdexcept>
 
 TensorView::TensorView(std::span<const std::byte> data, TensorType type, TensorShape shape)
@@ -14,4 +16,15 @@ TensorView::TensorView(std::span<const std::byte> data, TensorType type, TensorS
   for (std::size_t i = 2; i < strides_.size(); ++i) {
     strides_[i] = strides_[i - 1] * shape_.dimensions[i - 1];
   }
+}
+
+std::size_t TensorView::row_count() const noexcept {
+  return shape_.dimensions[1] * shape_.dimensions[2] * shape_.dimensions[3];
+}
+
+std::span<const std::byte> TensorView::row(std::size_t index) const {
+  if (index >= row_count()) {
+    throw std::out_of_range("Tensor row index out of range");
+  }
+  return data_.subspan(index * strides_[1], strides_[1]);
 }

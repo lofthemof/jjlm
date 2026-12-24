@@ -1,22 +1,26 @@
 #include "tensor_view.hpp"
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <iostream>
+#include <span>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 constexpr TensorShape matrix_stack{3, {64, 3, 2, 1}};
 static_assert(storage_size_bytes(TensorType::F32, matrix_stack) == 1536);
 static_assert(storage_size_bytes(TensorType::Q8_0, matrix_stack) == 408);
 
-template <typename Function> void expect_rejection(Function construct) {
+template <typename Error = std::runtime_error> void expect_rejection(auto operation) {
   try {
-    construct();
-  } catch (const std::runtime_error &) {
+    operation();
+  } catch (const Error &) {
     return;
   }
-  throw std::runtime_error("Accepted invalid tensor");
+  throw std::runtime_error("Accepted invalid tensor or row index");
 }
 
 void test_views() {
@@ -42,6 +46,34 @@ void test_views() {
   }
 }
 
+void check_rows(TensorType type, TensorShape shape, std::size_t count, std::size_t row_bytes) {
+  const std::vector<std::byte> bytes(count * row_bytes);
+  const TensorView view{bytes, type, shape};
+  if (view.row_count() != count) {
+    throw std::runtime_error("Incorrect tensor row count");
+  }
+  for (std::size_t i = 0; i < count; ++i) {
+    const auto row = view.row(i);
+    if (row.data() != bytes.data() + i * row_bytes || row.size() != row_bytes) {
+      throw std::runtime_error("Incorrect tensor row address or size");
+    }
+  }
+  expect_rejection<std::out_of_range>([&] { view.row(count); });
+  expect_rejection<std::out_of_range>([&] { view.row(SIZE_MAX); });
+}
+
+void test_rows() {
+  const auto check = [](TensorShape shape, std::size_t count) {
+    const auto width = shape.dimensions[0];
+    check_rows(TensorType::F32, shape, count, width * 4);
+    check_rows(TensorType::Q8_0, shape, count, (width / 32) * 34);
+  };
+  check({1, {32, 1, 1, 1}}, 1);
+  check({2, {96, 5, 1, 1}}, 5);
+  check(matrix_stack, 6);
+  check({4, {64, 3, 2, 4}}, 24);
+}
+
 void test_invalid_shapes() {
   for (const auto rank : {0u, 5u}) {
     expect_rejection([&] { storage_size_bytes(TensorType::F32, TensorShape{rank}); });
@@ -55,6 +87,7 @@ void test_invalid_shapes() {
 int main() {
   try {
     test_views();
+    test_rows();
     test_invalid_shapes();
   } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

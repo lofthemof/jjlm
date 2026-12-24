@@ -295,15 +295,15 @@ void test_consecutive_tensors() {
   reader.parse_metadata_kv();
   const auto norm = reader.parse_tensor_info();
   const auto *base = reinterpret_cast<const char *>(file.bytes.data());
-  if (norm.name != "output_norm.weight" || norm.name.data() != base + start + 8 || norm.rank != 1 ||
-      norm.dimensions != std::array<uint64_t, 4>{1024, 1, 1, 1} ||
-      norm.type != GgufTensorType::F32 || norm.offset != 0 || reader.position() != second) {
+  if (norm.name != "output_norm.weight" || norm.name.data() != base + start + 8 ||
+      norm.shape.rank != 1 || norm.shape.dimensions != std::array<uint64_t, 4>{1024, 1, 1, 1} ||
+      norm.type != TensorType::F32 || norm.offset != 0 || reader.position() != second) {
     throw std::runtime_error("Incorrect F32 descriptor after metadata");
   }
   const auto embedding = reader.parse_tensor_info();
-  if (embedding.name != "token_embd.weight" || embedding.rank != 2 ||
-      embedding.dimensions != std::array<uint64_t, 4>{1024, 151936, 1, 1} ||
-      embedding.type != GgufTensorType::Q8_0 || embedding.offset != 4096 ||
+  if (embedding.name != "token_embd.weight" || embedding.shape.rank != 2 ||
+      embedding.shape.dimensions != std::array<uint64_t, 4>{1024, 151936, 1, 1} ||
+      embedding.type != TensorType::Q8_0 || embedding.offset != 4096 ||
       reader.position() != file.bytes.size()) {
     throw std::runtime_error("Incorrect Q8_0 descriptor after F32 descriptor");
   }
@@ -332,8 +332,9 @@ void test_tensor_boundaries() {
   GgufReader reader{file.as_bytes()};
   reader.parse_header();
   const auto info = reader.parse_tensor_info();
-  if (info.name != name || info.rank != 4 ||
-      info.dimensions != std::array<uint64_t, 4>{large, 2, 3, 4} || info.offset != large + 32) {
+  if (info.name != name || info.shape.rank != 4 ||
+      info.shape.dimensions != std::array<uint64_t, 4>{large, 2, 3, 4} ||
+      info.offset != large + 32) {
     throw std::runtime_error("Incorrect tensor descriptor at field limits");
   }
   for (auto size = valid_header.size(); size < file.bytes.size(); ++size) {

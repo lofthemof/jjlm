@@ -45,8 +45,8 @@ int main(int argc, char *argv[]) {
         throw std::runtime_error("Storage size mismatch for " + std::string(info.name));
       }
       const auto *shape = gguf_get_tensor_ne(ref, i);
-      for (std::size_t j = 0; j < info.dimensions.size(); ++j) {
-        if (info.dimensions[j] != static_cast<uint64_t>(shape[j])) {
+      for (std::size_t j = 0; j < info.shape.dimensions.size(); ++j) {
+        if (info.shape.dimensions[j] != static_cast<uint64_t>(shape[j])) {
           throw std::runtime_error("Shape mismatch for " + std::string(info.name));
         }
       }

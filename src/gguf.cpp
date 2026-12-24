@@ -5,6 +5,93 @@
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
+#include <type_traits>
+
+template <typename T> T GgufReader::read(std::size_t &cursor) const {
+  static_assert(std::is_trivially_copyable_v<T>);
+  static_assert(!std::is_same_v<T, bool>, "Use read_bool to validate GGUF booleans");
+  if (cursor > bytes_.size() || sizeof(T) > bytes_.size() - cursor) {
+    throw std::runtime_error("Truncated GGUF data");
+  }
+
+  T value;
+  std::memcpy(&value, bytes_.data() + cursor, sizeof(T));
+  cursor += sizeof(T);
+  return value;
+}
+
+bool GgufReader::read_bool(std::size_t &cursor) const {
+  const auto value = read<uint8_t>(cursor);
+  if (value > 1) {
+    throw std::runtime_error("Invalid GGUF boolean");
+  }
+  return value == 1;
+}
+
+std::string_view GgufReader::read_string(std::size_t &cursor) const {
+  uint64_t length = read<uint64_t>(cursor);
+
+  if (length > bytes_.size() - cursor) {
+    throw std::runtime_error("Truncated GGUF data");
+  }
+
+  std::string_view value{
+      reinterpret_cast<const char *>(bytes_.data() + cursor),
+      length,
+  };
+
+  cursor += length;
+  return value;
+}
+
+GgufMetadataArrayView GgufReader::read_array(std::size_t &cursor, std::size_t depth) const {
+  constexpr std::size_t max_depth = 10;
+  if (depth >= max_depth) {
+    throw std::runtime_error("GGUF array nesting too deep");
+  }
+
+  const GgufMetadataType type = read<GgufMetadataType>(cursor);
+  const uint64_t count = read<uint64_t>(cursor);
+  const std::size_t start = cursor;
+  const std::size_t remaining = bytes_.size() - start;
+
+  switch (type) {
+  case GgufMetadataType::UInt32:
+  case GgufMetadataType::Int32:
+  case GgufMetadataType::Float32: {
+    constexpr std::size_t element_size = sizeof(uint32_t);
+    if (count > remaining / element_size) {
+      throw std::runtime_error("Truncated GGUF array");
+    }
+    cursor += element_size * count;
+    break;
+  }
+  case GgufMetadataType::Bool:
+    if (count > remaining) {
+      throw std::runtime_error("Truncated GGUF array");
+    }
+    cursor += count;
+    break;
+  case GgufMetadataType::String:
+    for (uint64_t i = 0; i < count; i++) {
+      read_string(cursor);
+    }
+    break;
+  case GgufMetadataType::Array:
+    for (uint64_t i = 0; i < count; i++) {
+      read_array(cursor, depth + 1);
+    }
+    break;
+  default:
+    throw std::runtime_error("Unsupported GGUF array element type");
+  }
+
+  return {
+      .element_type = type,
+      .count = count,
+      .data = bytes_.subspan(start, cursor - start),
+  };
+}
 
 GgufHeader GgufReader::parse_header() {
   if (offset_ != 0) {
@@ -90,16 +177,17 @@ GgufTensorInfo GgufReader::parse_tensor_info() {
     throw std::runtime_error("Invalid GGUF tensor name");
   }
 
-  info.rank = read<uint32_t>(cursor);
-  if (info.rank == 0 || info.rank > info.dimensions.size()) {
+  auto &shape = info.shape;
+  shape.rank = read<uint32_t>(cursor);
+  if (shape.rank == 0 || shape.rank > shape.dimensions.size()) {
     throw std::runtime_error("Invalid GGUF tensor rank");
   }
 
-  for (uint32_t i = 0; i < info.rank; ++i) {
-    info.dimensions[i] = read<uint64_t>(cursor);
+  for (uint32_t i = 0; i < shape.rank; ++i) {
+    shape.dimensions[i] = read<uint64_t>(cursor);
   }
 
-  info.type = read<GgufTensorType>(cursor);
+  info.type = read<TensorType>(cursor);
   info.offset = read<uint64_t>(cursor);
   const auto size = info.storage_size_bytes();
   if (info.offset % alignment() != 0) {
@@ -113,39 +201,6 @@ GgufTensorInfo GgufReader::parse_tensor_info() {
   --remaining_tensors_;
   offset_ = cursor;
   return info;
-}
-
-std::size_t GgufTensorInfo::storage_size_bytes() const {
-  uint64_t elements = 1;
-  for (const auto extent : dimensions) {
-    if (extent == 0 || extent > INT64_MAX / elements) {
-      throw std::runtime_error("Invalid GGUF tensor dimensions");
-    }
-    elements *= extent;
-  }
-
-  constexpr uint64_t q8_block_size = 32;
-  uint64_t blocks = elements;
-  std::size_t bytes_per_block;
-  switch (type) {
-  case GgufTensorType::F32:
-    bytes_per_block = 4;
-    break;
-  case GgufTensorType::Q8_0:
-    if (dimensions[0] % q8_block_size != 0) {
-      throw std::runtime_error("Incomplete Q8_0 block in GGUF tensor row");
-    }
-    blocks = elements / q8_block_size;
-    bytes_per_block = 2 + q8_block_size;
-    break;
-  default:
-    throw std::runtime_error("Unsupported GGUF tensor type");
-  }
-
-  if (blocks > SIZE_MAX / bytes_per_block) {
-    throw std::runtime_error("GGUF tensor storage size overflow");
-  }
-  return static_cast<std::size_t>(blocks) * bytes_per_block;
 }
 
 std::size_t GgufReader::tensor_data_offset() const {

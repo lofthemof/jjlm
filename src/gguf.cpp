@@ -56,34 +56,38 @@ GgufMetadataArrayView GgufReader::read_array(std::size_t &cursor, std::size_t de
   const std::size_t remaining = bytes_.size() - start;
 
   switch (type) {
-  case GgufMetadataType::UInt32:
-  case GgufMetadataType::Int32:
-  case GgufMetadataType::Float32: {
-    constexpr std::size_t element_size = sizeof(uint32_t);
-    if (count > remaining / element_size) {
-      throw std::runtime_error("Truncated GGUF array");
+    case GgufMetadataType::UInt32:
+    case GgufMetadataType::Int32:
+    case GgufMetadataType::Float32: {
+      constexpr std::size_t element_size = sizeof(uint32_t);
+      if (count > remaining / element_size) {
+        throw std::runtime_error("Truncated GGUF array");
+      }
+      cursor += element_size * count;
+      break;
     }
-    cursor += element_size * count;
-    break;
-  }
-  case GgufMetadataType::Bool:
-    if (count > remaining) {
-      throw std::runtime_error("Truncated GGUF array");
+    case GgufMetadataType::Bool: {
+      if (count > remaining) {
+        throw std::runtime_error("Truncated GGUF array");
+      }
+      cursor += count;
+      break;
     }
-    cursor += count;
-    break;
-  case GgufMetadataType::String:
-    for (uint64_t i = 0; i < count; i++) {
-      read_string(cursor);
+    case GgufMetadataType::String: {
+      for (uint64_t i = 0; i < count; i++) {
+        read_string(cursor);
+      }
+      break;
     }
-    break;
-  case GgufMetadataType::Array:
-    for (uint64_t i = 0; i < count; i++) {
-      read_array(cursor, depth + 1);
+    case GgufMetadataType::Array: {
+      for (uint64_t i = 0; i < count; i++) {
+        read_array(cursor, depth + 1);
+      }
+      break;
     }
-    break;
-  default:
-    throw std::runtime_error("Unsupported GGUF array element type");
+    default: {
+      throw std::runtime_error("Unsupported GGUF array element type");
+    }
   }
 
   return {
@@ -131,26 +135,33 @@ GgufMetadataKV GgufReader::parse_metadata_kv() {
   const auto value_type = read<GgufMetadataType>(cursor);
 
   switch (value_type) {
-  case GgufMetadataType::UInt32:
-    kv.value = read<uint32_t>(cursor);
-    break;
-  case GgufMetadataType::Int32:
-    kv.value = read<int32_t>(cursor);
-    break;
-  case GgufMetadataType::Float32:
-    kv.value = read<float>(cursor);
-    break;
-  case GgufMetadataType::Bool:
-    kv.value = read_bool(cursor);
-    break;
-  case GgufMetadataType::String:
-    kv.value = read_string(cursor);
-    break;
-  case GgufMetadataType::Array:
-    kv.value = read_array(cursor);
-    break;
-  default:
-    throw std::runtime_error("Unsupported GGUF metadata type");
+    case GgufMetadataType::UInt32: {
+      kv.value = read<uint32_t>(cursor);
+      break;
+    }
+    case GgufMetadataType::Int32: {
+      kv.value = read<int32_t>(cursor);
+      break;
+    }
+    case GgufMetadataType::Float32: {
+      kv.value = read<float>(cursor);
+      break;
+    }
+    case GgufMetadataType::Bool: {
+      kv.value = read_bool(cursor);
+      break;
+    }
+    case GgufMetadataType::String: {
+      kv.value = read_string(cursor);
+      break;
+    }
+    case GgufMetadataType::Array: {
+      kv.value = read_array(cursor);
+      break;
+    }
+    default: {
+      throw std::runtime_error("Unsupported GGUF metadata type");
+    }
   }
 
   if (kv.key == "general.alignment") {

@@ -20,23 +20,29 @@
 namespace {
 bool metadata_matches(const GgufMetadataValue &value, const gguf_context *ref, int64_t i) {
   switch (gguf_get_kv_type(ref, i)) {
-  case GGUF_TYPE_UINT32:
-    return std::get<uint32_t>(value) == gguf_get_val_u32(ref, i);
-  case GGUF_TYPE_INT32:
-    return std::get<int32_t>(value) == gguf_get_val_i32(ref, i);
-  case GGUF_TYPE_FLOAT32:
-    return std::get<float>(value) == gguf_get_val_f32(ref, i);
-  case GGUF_TYPE_BOOL:
-    return std::get<bool>(value) == gguf_get_val_bool(ref, i);
-  case GGUF_TYPE_STRING:
-    return std::get<std::string_view>(value) == gguf_get_val_str(ref, i);
-  case GGUF_TYPE_ARRAY: {
-    const auto &array = std::get<GgufMetadataArrayView>(value);
-    return array.count == gguf_get_arr_n(ref, i) &&
-           array.element_type == static_cast<GgufMetadataType>(gguf_get_arr_type(ref, i));
-  }
-  default:
-    return false;
+    case GGUF_TYPE_UINT32: {
+      return std::get<uint32_t>(value) == gguf_get_val_u32(ref, i);
+    }
+    case GGUF_TYPE_INT32: {
+      return std::get<int32_t>(value) == gguf_get_val_i32(ref, i);
+    }
+    case GGUF_TYPE_FLOAT32: {
+      return std::get<float>(value) == gguf_get_val_f32(ref, i);
+    }
+    case GGUF_TYPE_BOOL: {
+      return std::get<bool>(value) == gguf_get_val_bool(ref, i);
+    }
+    case GGUF_TYPE_STRING: {
+      return std::get<std::string_view>(value) == gguf_get_val_str(ref, i);
+    }
+    case GGUF_TYPE_ARRAY: {
+      const auto &array = std::get<GgufMetadataArrayView>(value);
+      return array.count == gguf_get_arr_n(ref, i) &&
+             array.element_type == static_cast<GgufMetadataType>(gguf_get_arr_type(ref, i));
+    }
+    default: {
+      return false;
+    }
   }
 }
 

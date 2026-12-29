@@ -22,10 +22,12 @@ struct BlockLayout {
 
 constexpr BlockLayout block_layout(TensorType type) {
   switch (type) {
-  case TensorType::F32:
-    return {1, 4};
-  case TensorType::Q8_0:
-    return {32, 2 + 32};
+    case TensorType::F32: {
+      return {1, 4};
+    }
+    case TensorType::Q8_0: {
+      return {32, 2 + 32};
+    }
   }
   throw std::runtime_error("Unsupported tensor type");
 }

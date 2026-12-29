@@ -1,6 +1,7 @@
 #include "gguf.hpp"
 #include "gguf_file.hpp"
 #include "mapped_file.hpp"
+#include "weight_decode.hpp"
 
 #include <ggml.h>
 #include <gguf.h>
@@ -10,12 +11,14 @@
 #include <cstring>
 #include <exception>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 namespace {
 bool metadata_matches(const GgufMetadataValue &value, const gguf_context *ref, int64_t i) {
@@ -46,7 +49,35 @@ bool metadata_matches(const GgufMetadataValue &value, const gguf_context *ref, i
   }
 }
 
-void check_rows(
+void check_decoded_row(
+    const TensorView &view, std::size_t row, std::span<const std::byte> bytes,
+    const gguf_context *ref, int64_t i) {
+  const auto columns = gguf_get_tensor_ne(ref, i)[0];
+  const auto type = gguf_get_tensor_type(ref, i);
+  std::vector<float> expected(static_cast<std::size_t>(columns));
+  if (type == GGML_TYPE_F32) {
+    std::memcpy(expected.data(), bytes.data(), bytes.size());
+  } else {
+    const auto to_float = ggml_get_type_traits(type)->to_float;
+    if (!to_float) {
+      throw std::runtime_error("Missing GGML reference decoder");
+    }
+    to_float(bytes.data(), expected.data(), columns);
+  }
+
+  std::vector<float> actual(expected.size(), std::numeric_limits<float>::quiet_NaN());
+  decode_row(view, row, actual);
+  for (std::size_t col = 0; col < expected.size(); ++col) {
+    if (actual[col] != expected[col]) {
+      throw std::runtime_error(
+          "Decoded weight mismatch for " + std::string(gguf_get_tensor_name(ref, i)) + " at row " +
+          std::to_string(row) + ", column " + std::to_string(col) + ": expected " +
+          std::to_string(expected[col]) + ", got " + std::to_string(actual[col]));
+    }
+  }
+}
+
+std::size_t check_rows(
     const TensorView &view, std::span<const std::byte> bytes, const gguf_context *ref, int64_t i) {
   const auto type = gguf_get_tensor_type(ref, i);
   const auto size = gguf_get_tensor_size(ref, i);
@@ -57,13 +88,19 @@ void check_rows(
       view.type() != static_cast<TensorType>(type) || view.row_count() != size / width) {
     throw std::runtime_error("Named tensor layout mismatch for " + name);
   }
+  std::size_t decoded = 0;
   for (std::size_t row = 0; row < view.row_count(); ++row) {
     const auto actual = view.row(row);
     const auto expected = bytes.subspan(start + row * width, width);
     if (actual.size() != width || std::memcmp(actual.data(), expected.data(), width) != 0) {
       throw std::runtime_error("Payload mismatch for " + name + " at row " + std::to_string(row));
     }
+    if (row == 0 || row == view.row_count() / 2 || row == view.row_count() - 1) {
+      check_decoded_row(view, row, expected, ref, i);
+      ++decoded;
+    }
   }
+  return decoded;
 }
 } // namespace
 
@@ -95,6 +132,7 @@ int main(int argc, char *argv[]) {
       }
     }
 
+    std::size_t decoded = 0;
     for (int64_t i = 0; i < gguf_get_n_tensors(ref); ++i) {
       const auto info = reader.parse_tensor_info();
       if (info.name != gguf_get_tensor_name(ref, i) ||
@@ -116,16 +154,16 @@ int main(int argc, char *argv[]) {
           throw std::runtime_error("Shape mismatch for " + std::string(info.name));
         }
       }
-      check_rows(view, file.mapped_file, ref, i);
+      decoded += check_rows(view, file.mapped_file, ref, i);
     }
     const auto data_offset = reader.tensor_data_offset();
     if (reader.alignment() != gguf_get_alignment(ref) || data_offset != gguf_get_data_offset(ref)) {
       throw std::runtime_error("Tensor data alignment or offset disagrees with GGML");
     }
-    std::cout << header.metadata_count << " metadata keys and " << header.tensor_count
-              << " tensor descriptors and raw rows matched GGML. Descriptor end "
-              << reader.position() << ", data start " << data_offset << ", alignment "
-              << reader.alignment() << '\n';
+    std::cout << header.metadata_count << " metadata keys, " << header.tensor_count
+              << " tensor descriptors, all raw rows and " << decoded
+              << " decoded rows matched GGML. Descriptor end " << reader.position()
+              << ", data start " << data_offset << ", alignment " << reader.alignment() << '\n';
   } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;

@@ -1,5 +1,6 @@
 #include "weight_decode.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstring>
@@ -30,6 +31,41 @@ void check_invalid_requests(const TensorView &view) {
       [&] { decode_row(view, view.row_count(), output); }, "Accepted invalid row index");
   if (output != original) {
     throw std::runtime_error("Invalid decode modified the output");
+  }
+}
+
+void test_output_overlap(TensorType type) {
+  constexpr std::size_t width = 32;
+  const TensorShape shape{2, {width, 2, 1, 1}};
+  const auto payload_size = storage_size_bytes(type, shape);
+  std::array<float, 4 * width> storage{};
+  storage.fill(99.0f);
+  const std::span buffer{storage};
+  const auto source = buffer.subspan(width, payload_size / sizeof(float));
+  std::ranges::fill(source, 1.0f);
+  const TensorView view{std::as_bytes(source), type, shape};
+  const auto end = width + source.size();
+  const auto original = storage;
+
+  const auto reject = [&](std::size_t start) {
+    expect_error<std::invalid_argument>(
+        [&] { decode_row(view, 0, buffer.subspan(start, width)); },
+        "Accepted output overlapping tensor storage");
+    if (storage != original) {
+      throw std::runtime_error("Rejected decode modified storage");
+    }
+  };
+  reject(width);
+  reject(1);
+  reject(end - 1);
+
+  decode_row(view, 0, buffer);
+  if (!std::ranges::equal(buffer.subspan(width), std::span{original}.subspan(width))) {
+    throw std::runtime_error("Decode changed the unused output tail");
+  }
+  decode_row(view, 0, buffer.subspan(end, width));
+  if (!std::ranges::equal(buffer.first(width), buffer.subspan(end, width))) {
+    throw std::runtime_error("Adjacent decode results disagree");
   }
 }
 
@@ -102,6 +138,8 @@ int main() {
     test_f32();
     test_q8_0_block();
     test_q8_0_rows();
+    test_output_overlap(TensorType::F32);
+    test_output_overlap(TensorType::Q8_0);
   } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;

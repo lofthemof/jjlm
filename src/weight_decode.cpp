@@ -1,4 +1,5 @@
 #include "weight_decode.hpp"
+#include "detail/span_overlap.hpp"
 #include "tensor.hpp"
 #include "tensor_view.hpp"
 
@@ -14,6 +15,10 @@ void decode_row(const TensorView &tensor, std::size_t row, std::span<float> outp
   const auto tensor_row = tensor.row(row);
   if (output.size() < elements_per_row) {
     throw std::invalid_argument("Output buffer is too small for the row");
+  }
+  output = output.first(elements_per_row);
+  if (jjlm::detail::overlaps(std::as_bytes(output), tensor.data())) {
+    throw std::invalid_argument("Decoded row overlaps tensor storage");
   }
 
   switch (tensor.type()) {

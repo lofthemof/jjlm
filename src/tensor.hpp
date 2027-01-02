@@ -5,14 +5,14 @@
 #include <cstdint>
 #include <stdexcept>
 
-enum class TensorType : uint32_t {
+enum class TensorType : std::uint32_t {
   F32 = 0,
   Q8_0 = 8,
 };
 
 struct TensorShape {
-  uint32_t rank;
-  std::array<uint64_t, 4> dimensions{1, 1, 1, 1};
+  std::uint32_t rank;
+  std::array<std::uint64_t, 4> dimensions{1, 1, 1, 1};
 };
 
 struct BlockLayout {
@@ -37,7 +37,7 @@ constexpr std::size_t storage_size_bytes(TensorType type, const TensorShape &sha
     throw std::runtime_error("Invalid tensor rank");
   }
 
-  uint64_t elements = 1;
+  std::uint64_t elements = 1;
   for (std::size_t i = 0; i < shape.dimensions.size(); ++i) {
     const auto extent = shape.dimensions[i];
     if (i >= shape.rank && extent != 1) {

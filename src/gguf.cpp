@@ -21,7 +21,7 @@ template <typename T> T GgufReader::read(std::size_t &cursor) const {
 }
 
 bool GgufReader::read_bool(std::size_t &cursor) const {
-  const auto value = read<uint8_t>(cursor);
+  const auto value = read<std::uint8_t>(cursor);
   if (value > 1) {
     throw std::runtime_error("Invalid GGUF boolean");
   }
@@ -29,7 +29,7 @@ bool GgufReader::read_bool(std::size_t &cursor) const {
 }
 
 std::string_view GgufReader::read_string(std::size_t &cursor) const {
-  uint64_t length = read<uint64_t>(cursor);
+  const auto length = read<std::uint64_t>(cursor);
 
   if (length > bytes_.size() - cursor) {
     throw std::runtime_error("Truncated GGUF data");
@@ -51,7 +51,7 @@ GgufMetadataArrayView GgufReader::read_array(std::size_t &cursor, std::size_t de
   }
 
   const GgufMetadataType type = read<GgufMetadataType>(cursor);
-  const uint64_t count = read<uint64_t>(cursor);
+  const std::uint64_t count = read<std::uint64_t>(cursor);
   const std::size_t start = cursor;
   const std::size_t remaining = bytes_.size() - start;
 
@@ -59,7 +59,7 @@ GgufMetadataArrayView GgufReader::read_array(std::size_t &cursor, std::size_t de
     case GgufMetadataType::UInt32:
     case GgufMetadataType::Int32:
     case GgufMetadataType::Float32: {
-      constexpr std::size_t element_size = sizeof(uint32_t);
+      constexpr std::size_t element_size = sizeof(std::uint32_t);
       if (count > remaining / element_size) {
         throw std::runtime_error("Truncated GGUF array");
       }
@@ -74,13 +74,13 @@ GgufMetadataArrayView GgufReader::read_array(std::size_t &cursor, std::size_t de
       break;
     }
     case GgufMetadataType::String: {
-      for (uint64_t i = 0; i < count; i++) {
+      for (std::uint64_t i = 0; i < count; ++i) {
         read_string(cursor);
       }
       break;
     }
     case GgufMetadataType::Array: {
-      for (uint64_t i = 0; i < count; i++) {
+      for (std::uint64_t i = 0; i < count; ++i) {
         read_array(cursor, depth + 1);
       }
       break;
@@ -108,10 +108,10 @@ GgufHeader GgufReader::parse_header() {
   std::size_t cursor = offset_;
 
   GgufHeader header{
-      .magic = read<uint32_t>(cursor),
-      .version = read<uint32_t>(cursor),
-      .tensor_count = read<uint64_t>(cursor),
-      .metadata_count = read<uint64_t>(cursor),
+      .magic = read<std::uint32_t>(cursor),
+      .version = read<std::uint32_t>(cursor),
+      .tensor_count = read<std::uint64_t>(cursor),
+      .metadata_count = read<std::uint64_t>(cursor),
   };
 
   if (std::memcmp(&header.magic, "GGUF", 4) != 0) {
@@ -136,11 +136,11 @@ GgufMetadataKV GgufReader::parse_metadata_kv() {
 
   switch (value_type) {
     case GgufMetadataType::UInt32: {
-      kv.value = read<uint32_t>(cursor);
+      kv.value = read<std::uint32_t>(cursor);
       break;
     }
     case GgufMetadataType::Int32: {
-      kv.value = read<int32_t>(cursor);
+      kv.value = read<std::int32_t>(cursor);
       break;
     }
     case GgufMetadataType::Float32: {
@@ -165,7 +165,7 @@ GgufMetadataKV GgufReader::parse_metadata_kv() {
   }
 
   if (kv.key == "general.alignment") {
-    const auto *value = std::get_if<uint32_t>(&kv.value);
+    const auto *value = std::get_if<std::uint32_t>(&kv.value);
     if (alignment_ || !value || !std::has_single_bit(*value)) {
       throw std::runtime_error("Invalid or duplicate GGUF general.alignment");
     }
@@ -183,23 +183,22 @@ GgufTensorInfo GgufReader::parse_tensor_info() {
   std::size_t cursor = offset_;
   GgufTensorInfo info{};
   info.name = read_string(cursor);
-  if (info.name.empty() || info.name.size() > 64 ||
-      info.name.find('\0') != std::string_view::npos) {
+  if (info.name.empty() || info.name.size() > 64 || info.name.contains('\0')) {
     throw std::runtime_error("Invalid GGUF tensor name");
   }
 
   auto &shape = info.shape;
-  shape.rank = read<uint32_t>(cursor);
+  shape.rank = read<std::uint32_t>(cursor);
   if (shape.rank == 0 || shape.rank > shape.dimensions.size()) {
     throw std::runtime_error("Invalid GGUF tensor rank");
   }
 
-  for (uint32_t i = 0; i < shape.rank; ++i) {
-    shape.dimensions[i] = read<uint64_t>(cursor);
+  for (std::uint32_t i = 0; i < shape.rank; ++i) {
+    shape.dimensions[i] = read<std::uint64_t>(cursor);
   }
 
   info.type = read<TensorType>(cursor);
-  info.offset = read<uint64_t>(cursor);
+  info.offset = read<std::uint64_t>(cursor);
   const auto size = info.storage_size_bytes();
   if (info.offset % alignment() != 0) {
     throw std::runtime_error("Misaligned GGUF tensor offset");

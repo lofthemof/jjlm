@@ -9,22 +9,22 @@
 
 GgufFile::GgufFile(std::string file_path) : file_(file_path) {
   GgufReader reader{file_.mapped_file};
-  GgufHeader header = reader.parse_header();
-  for (uint64_t i = 0; i < header.metadata_count; i++) {
-    auto kv = reader.parse_metadata_kv();
+  const auto header = reader.parse_header();
+  for (std::uint64_t i = 0; i < header.metadata_count; ++i) {
+    const auto kv = reader.parse_metadata_kv();
     if (!metadata_.try_emplace(kv.key, kv.value).second) {
       throw std::runtime_error("Duplicate GGUF metadata key");
     }
   }
   std::vector<GgufTensorInfo> tensor_infos;
-  for (uint64_t i = 0; i < header.tensor_count; i++) {
+  for (std::uint64_t i = 0; i < header.tensor_count; ++i) {
     tensor_infos.push_back(reader.parse_tensor_info());
   }
 
   const auto data_offset = reader.tensor_data_offset();
   std::ranges::sort(tensor_infos, {}, &GgufTensorInfo::offset);
 
-  uint64_t previous_end = 0;
+  std::uint64_t previous_end = 0;
   tensors_.reserve(tensor_infos.size());
   for (const auto &info : tensor_infos) {
     if (info.offset < previous_end) {

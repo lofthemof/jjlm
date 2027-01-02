@@ -21,13 +21,13 @@
 #include <vector>
 
 namespace {
-bool metadata_matches(const GgufMetadataValue &value, const gguf_context *ref, int64_t i) {
+bool metadata_matches(const GgufMetadataValue &value, const gguf_context *ref, std::int64_t i) {
   switch (gguf_get_kv_type(ref, i)) {
     case GGUF_TYPE_UINT32: {
-      return std::get<uint32_t>(value) == gguf_get_val_u32(ref, i);
+      return std::get<std::uint32_t>(value) == gguf_get_val_u32(ref, i);
     }
     case GGUF_TYPE_INT32: {
-      return std::get<int32_t>(value) == gguf_get_val_i32(ref, i);
+      return std::get<std::int32_t>(value) == gguf_get_val_i32(ref, i);
     }
     case GGUF_TYPE_FLOAT32: {
       return std::get<float>(value) == gguf_get_val_f32(ref, i);
@@ -51,7 +51,7 @@ bool metadata_matches(const GgufMetadataValue &value, const gguf_context *ref, i
 
 void check_decoded_row(
     const TensorView &view, std::size_t row, std::span<const std::byte> bytes,
-    const gguf_context *ref, int64_t i) {
+    const gguf_context *ref, std::int64_t i) {
   const auto columns = gguf_get_tensor_ne(ref, i)[0];
   const auto type = gguf_get_tensor_type(ref, i);
   std::vector<float> expected(static_cast<std::size_t>(columns));
@@ -78,7 +78,8 @@ void check_decoded_row(
 }
 
 std::size_t check_rows(
-    const TensorView &view, std::span<const std::byte> bytes, const gguf_context *ref, int64_t i) {
+    const TensorView &view, std::span<const std::byte> bytes, const gguf_context *ref,
+    std::int64_t i) {
   const auto type = gguf_get_tensor_type(ref, i);
   const auto size = gguf_get_tensor_size(ref, i);
   const auto width = ggml_row_size(type, gguf_get_tensor_ne(ref, i)[0]);
@@ -121,11 +122,11 @@ int main(int argc, char *argv[]) {
     }
 
     const auto header = reader.parse_header();
-    if (header.metadata_count != static_cast<uint64_t>(gguf_get_n_kv(ref)) ||
-        header.tensor_count != static_cast<uint64_t>(gguf_get_n_tensors(ref))) {
+    if (header.metadata_count != static_cast<std::uint64_t>(gguf_get_n_kv(ref)) ||
+        header.tensor_count != static_cast<std::uint64_t>(gguf_get_n_tensors(ref))) {
       throw std::runtime_error("GGUF header counts disagree with GGML");
     }
-    for (int64_t i = 0; i < gguf_get_n_kv(ref); ++i) {
+    for (std::int64_t i = 0; i < gguf_get_n_kv(ref); ++i) {
       const auto key = gguf_get_key(ref, i);
       if (reader.parse_metadata_kv().key != key || !metadata_matches(model.metadata(key), ref, i)) {
         throw std::runtime_error("Metadata mismatch for " + std::string(key));
@@ -133,10 +134,11 @@ int main(int argc, char *argv[]) {
     }
 
     std::size_t decoded = 0;
-    for (int64_t i = 0; i < gguf_get_n_tensors(ref); ++i) {
+    for (std::int64_t i = 0; i < gguf_get_n_tensors(ref); ++i) {
       const auto info = reader.parse_tensor_info();
       if (info.name != gguf_get_tensor_name(ref, i) ||
-          static_cast<uint32_t>(info.type) != static_cast<uint32_t>(gguf_get_tensor_type(ref, i)) ||
+          static_cast<std::uint32_t>(info.type) !=
+              static_cast<std::uint32_t>(gguf_get_tensor_type(ref, i)) ||
           info.offset != gguf_get_tensor_offset(ref, i)) {
         throw std::runtime_error("Tensor descriptor mismatch at index " + std::to_string(i));
       }
@@ -150,7 +152,7 @@ int main(int argc, char *argv[]) {
         throw std::runtime_error("Named tensor shape mismatch for " + std::string(info.name));
       }
       for (std::size_t j = 0; j < info.shape.dimensions.size(); ++j) {
-        if (info.shape.dimensions[j] != static_cast<uint64_t>(shape[j])) {
+        if (info.shape.dimensions[j] != static_cast<std::uint64_t>(shape[j])) {
           throw std::runtime_error("Shape mismatch for " + std::string(info.name));
         }
       }

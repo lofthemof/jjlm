@@ -2,6 +2,7 @@
 #include "tensor.hpp"
 #include "tensor_view.hpp"
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -16,25 +17,23 @@ void decode_row(const TensorView &tensor, std::size_t row, std::span<float> outp
   }
 
   switch (tensor.type()) {
-    case (TensorType::F32): {
+    case TensorType::F32: {
       std::memcpy(output.data(), tensor_row.data(), tensor_row.size_bytes());
       break;
     }
-    case (TensorType::Q8_0): {
+    case TensorType::Q8_0: {
       const auto [elements_per_block, bytes_per_block] = block_layout(TensorType::Q8_0);
       const auto blocks_per_row = elements_per_row / elements_per_block;
-      for (std::size_t i = 0; i < blocks_per_row; i++) {
+      for (std::size_t i = 0; i < blocks_per_row; ++i) {
         const auto block = tensor_row.subspan(i * bytes_per_block, bytes_per_block);
 
         _Float16 scale_fp16;
         std::memcpy(&scale_fp16, block.data(), sizeof(scale_fp16));
         const float scale = static_cast<float>(scale_fp16);
 
-        for (std::size_t j = 0; j < elements_per_block; j++) {
-          std::int8_t quantized;
-          std::memcpy(&quantized, block.data() + sizeof(scale_fp16) + j, sizeof(quantized));
-          const float scaled = scale * quantized;
-          output[i * elements_per_block + j] = scaled;
+        for (std::size_t j = 0; j < elements_per_block; ++j) {
+          const auto quantized = std::bit_cast<std::int8_t>(block[sizeof(scale_fp16) + j]);
+          output[i * elements_per_block + j] = scale * quantized;
         }
       }
       break;
@@ -42,5 +41,5 @@ void decode_row(const TensorView &tensor, std::size_t row, std::span<float> outp
     default: {
       throw std::runtime_error("Unsupported tensor type");
     }
-  };
+  }
 }

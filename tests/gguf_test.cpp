@@ -98,8 +98,8 @@ void test_consecutive_metadata() {
       value.data() != base + 64) {
     throw std::runtime_error("Incorrect GGUF string views");
   }
-  expect_pair(reader, "test.unsigned", uint32_t{0xfedcba98});
-  expect_pair(reader, "test.signed", int32_t{-2});
+  expect_pair(reader, "test.unsigned", std::uint32_t{0xfedcba98});
+  expect_pair(reader, "test.signed", std::int32_t{-2});
   expect_pair(reader, "test.float", 1.5f);
   expect_pair(reader, "test.off", false);
   expect_pair(reader, "test.on", true);
@@ -117,7 +117,8 @@ void expect_invalid_metadata(std::span<const std::byte> bytes, const char *failu
   throw std::runtime_error(failure);
 }
 
-void check_array(uint32_t tag, GgufMetadataType type, uint64_t count, auto write_elements) {
+void check_array(
+    std::uint32_t tag, GgufMetadataType type, std::uint64_t count, auto write_elements) {
   GgufFixture file{2};
   file.key("test.items", 9);
   file.array(tag, count);
@@ -136,7 +137,7 @@ void check_array(uint32_t tag, GgufMetadataType type, uint64_t count, auto write
       view.data.data() != bytes.data() + start || view.data.size() != end - start) {
     throw std::runtime_error("Incorrect GGUF array view for tag " + std::to_string(tag));
   }
-  expect_pair(reader, "test.after", uint32_t{42});
+  expect_pair(reader, "test.after", std::uint32_t{42});
 
   for (auto size = valid_header.size(); size < end; ++size) {
     expect_invalid_metadata(bytes.first(size), "Accepted truncated array metadata");
@@ -205,7 +206,7 @@ void test_invalid_metadata() {
 
   GgufFixture large_array;
   large_array.key("test.array", 9);
-  large_array.array(4, uint64_t{1} << 62); // Multiplying by four would wrap to zero.
+  large_array.array(4, std::uint64_t{1} << 62); // Multiplying by four would wrap to zero.
   expect_invalid_metadata(large_array.as_bytes(), "Accepted overflowing array size");
 }
 
@@ -218,7 +219,7 @@ void test_metadata_rollback() {
 
   GgufReader reader{file.as_bytes()};
   reader.parse_header();
-  expect_pair(reader, "test.first", uint32_t{17});
+  expect_pair(reader, "test.first", std::uint32_t{17});
   try {
     reader.parse_metadata_kv();
   } catch (const std::runtime_error &) {
@@ -245,13 +246,14 @@ void test_consecutive_tensors() {
   const auto norm = reader.parse_tensor_info();
   const auto *base = reinterpret_cast<const char *>(file.bytes.data());
   if (norm.name != "output_norm.weight" || norm.name.data() != base + start + 8 ||
-      norm.shape.rank != 1 || norm.shape.dimensions != std::array<uint64_t, 4>{1024, 1, 1, 1} ||
+      norm.shape.rank != 1 ||
+      norm.shape.dimensions != std::array<std::uint64_t, 4>{1024, 1, 1, 1} ||
       norm.type != TensorType::F32 || norm.offset != 0 || reader.position() != second) {
     throw std::runtime_error("Incorrect F32 descriptor after metadata");
   }
   const auto embedding = reader.parse_tensor_info();
   if (embedding.name != "token_embd.weight" || embedding.shape.rank != 2 ||
-      embedding.shape.dimensions != std::array<uint64_t, 4>{1024, 151936, 1, 1} ||
+      embedding.shape.dimensions != std::array<std::uint64_t, 4>{1024, 151936, 1, 1} ||
       embedding.type != TensorType::Q8_0 || embedding.offset != 4096 ||
       reader.position() != file.bytes.size()) {
     throw std::runtime_error("Incorrect Q8_0 descriptor after F32 descriptor");
@@ -276,13 +278,13 @@ void expect_invalid_tensor(std::span<const std::byte> bytes) {
 void test_tensor_boundaries() {
   GgufFixture file{0, 1};
   const std::string name(64, 'a');
-  constexpr uint64_t large = uint64_t{1} << 32;
+  constexpr std::uint64_t large = std::uint64_t{1} << 32;
   file.tensor(name, {large, 2, 3, 4}, 8, large + 32);
   GgufReader reader{file.as_bytes()};
   reader.parse_header();
   const auto info = reader.parse_tensor_info();
   if (info.name != name || info.shape.rank != 4 ||
-      info.shape.dimensions != std::array<uint64_t, 4>{large, 2, 3, 4} ||
+      info.shape.dimensions != std::array<std::uint64_t, 4>{large, 2, 3, 4} ||
       info.offset != large + 32) {
     throw std::runtime_error("Incorrect tensor descriptor at field limits");
   }
@@ -292,8 +294,8 @@ void test_tensor_boundaries() {
 }
 
 void test_invalid_tensors() {
-  const auto reject = [](std::string_view name, std::initializer_list<uint64_t> dimensions,
-                         uint32_t type) {
+  const auto reject = [](std::string_view name, std::initializer_list<std::uint64_t> dimensions,
+                         std::uint32_t type) {
     GgufFixture file{0, 1};
     file.tensor(name, dimensions, type, 0);
     expect_invalid_tensor(file.as_bytes());
@@ -305,14 +307,14 @@ void test_invalid_tensors() {
   reject("w", {1, 2, 3, 4, 5}, 0);
   reject("w", {1, 0}, 0);
   reject("w", {UINT64_MAX}, 0);
-  reject("w", {uint64_t{1} << 62, 2}, 0);
+  reject("w", {std::uint64_t{1} << 62, 2}, 0);
   reject("w", {SIZE_MAX / 4 + 1}, 0); // Element count fits, F32 byte count overflows.
   reject("w", {32}, 1);               // Unsupported F16
   reject("w", {16, 2}, 8);            // A whole block in total, but only half a block per row.
 }
 
 void test_tensor_storage_sizes() {
-  const auto check = [](std::initializer_list<uint64_t> shape, uint32_t type,
+  const auto check = [](std::initializer_list<std::uint64_t> shape, std::uint32_t type,
                         std::size_t expected) {
     GgufFixture file{0, 1};
     file.tensor("w", shape, type, 0);
@@ -328,7 +330,7 @@ void test_tensor_storage_sizes() {
   check({32}, 8, 34);
   check({1024, 2}, 8, 2176);
   check({32, 2, 3, 4}, 8, 816);
-  check({uint64_t{1} << 62}, 8, (uint64_t{1} << 57) * 34);
+  check({std::uint64_t{1} << 62}, 8, (std::uint64_t{1} << 57) * 34);
 }
 
 void test_tensor_data_offset() {
@@ -374,7 +376,7 @@ void test_tensor_data_offset() {
 }
 
 void test_invalid_tensor_offsets() {
-  for (const uint64_t offset : {uint64_t{1}, UINT64_MAX - 31}) {
+  for (const std::uint64_t offset : {std::uint64_t{1}, UINT64_MAX - 31}) {
     GgufFixture file{0, 1};
     file.tensor("w", {32}, 8, offset); // The largest aligned offset plus 34 bytes wraps.
     expect_invalid_tensor(file.as_bytes());
@@ -423,7 +425,7 @@ void test_tensor_payload_bounds() {
     expect_invalid_data_section(reader);
   }
 
-  for (const uint64_t offset : {uint64_t{32}, uint64_t{64}, UINT64_MAX - 31}) {
+  for (const std::uint64_t offset : {std::uint64_t{32}, std::uint64_t{64}, UINT64_MAX - 31}) {
     GgufFixture outside{0, 1};
     outside.tensor("w", {1}, 0, offset);
     outside.bytes.resize(64 + 32);
@@ -459,7 +461,7 @@ void test_tensor_payload_bounds() {
 }
 
 void test_invalid_alignment() {
-  const auto reject = [](uint32_t tag, uint32_t value) {
+  const auto reject = [](std::uint32_t tag, std::uint32_t value) {
     GgufFixture file;
     file.key("general.alignment", tag);
     file.u32(value);

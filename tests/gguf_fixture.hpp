@@ -11,21 +11,21 @@
 struct GgufFixture {
   std::vector<unsigned char> bytes{'G', 'G', 'U', 'F'};
 
-  explicit GgufFixture(uint64_t metadata_count = 1, uint64_t tensor_count = 0) {
+  explicit GgufFixture(std::uint64_t metadata_count = 1, std::uint64_t tensor_count = 0) {
     u32(3);
     u64(tensor_count);
     u64(metadata_count);
   }
 
-  void u32(uint32_t value) {
+  void u32(std::uint32_t value) {
     for (int shift = 0; shift < 32; shift += 8) {
       bytes.push_back(static_cast<unsigned char>(value >> shift));
     }
   }
 
-  void u64(uint64_t value) {
-    u32(static_cast<uint32_t>(value));
-    u32(static_cast<uint32_t>(value >> 32));
+  void u64(std::uint64_t value) {
+    u32(static_cast<std::uint32_t>(value));
+    u32(static_cast<std::uint32_t>(value >> 32));
   }
 
   void string(std::string_view value) {
@@ -33,21 +33,21 @@ struct GgufFixture {
     bytes.insert(bytes.end(), value.begin(), value.end());
   }
 
-  void key(std::string_view name, uint32_t tag) {
+  void key(std::string_view name, std::uint32_t tag) {
     string(name);
     u32(tag);
   }
 
-  void array(uint32_t element_tag, uint64_t count) {
+  void array(std::uint32_t element_tag, std::uint64_t count) {
     u32(element_tag);
     u64(count);
   }
 
   void tensor(
-      std::string_view name, std::initializer_list<uint64_t> dimensions, uint32_t type,
-      uint64_t offset) {
+      std::string_view name, std::initializer_list<std::uint64_t> dimensions, std::uint32_t type,
+      std::uint64_t offset) {
     string(name);
-    u32(static_cast<uint32_t>(dimensions.size()));
+    u32(static_cast<std::uint32_t>(dimensions.size()));
     for (auto extent : dimensions) {
       u64(extent);
     }

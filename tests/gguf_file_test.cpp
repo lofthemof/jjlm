@@ -52,7 +52,7 @@ void expect_invalid(const GgufFixture &fixture, const char *failure) {
 }
 
 // The descriptors are in reverse storage order. The F32 payload ends exactly at byte 32.
-GgufFixture two_tensors(std::string_view matrix_name = "q", uint64_t matrix_offset = 32) {
+GgufFixture two_tensors(std::string_view matrix_name = "q", std::uint64_t matrix_offset = 32) {
   GgufFixture file{1, 2};
   file.key("general.architecture", 8);
   file.string("qwen3");
@@ -85,7 +85,7 @@ void test_lookups() {
 
 void test_invalid_files() {
   GgufFixture duplicate{2};
-  for (uint32_t i = 0; i < 2; ++i) {
+  for (std::uint32_t i = 0; i < 2; ++i) {
     duplicate.key("key", 4);
     duplicate.u32(i);
   }
